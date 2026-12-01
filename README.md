@@ -141,3 +141,72 @@ redelivery события не порождает повторную польз�
 проверяется и логируется на уровне `warning`.
 
 Проверка схемы: `npx --yes @asyncapi/cli validate docs/asyncapi.yaml`.
+
+### Callback-service → notify → существующий consumer
+
+Callback-service сохраняет заявку/outbox и сообщает backend через защищённый
+`POST /api/service/callback_requests/notify`. Backend отвечает `202` после PubAck,
+включая duplicate; это **не** подтверждение доставки уведомления. HTTP `event_id`
+попадает только в `Nats-Msg-Id`, а прежний payload содержит `occurred_at`,
+`equestrian_id`, `callback_request_id`, `phone`, optional/null `name` и `comment`.
+Новых event code, v2 subject/schema/durable нет; metadata `callback` с обязательным
+`phone` остаётся прежней. Очереди не очищаются и принудительно не replay-ятся.
+
+Только notification-service выбирает получателей: tenant ADMIN/SUPERUSER ∩ enabled
+settings отдельно для email/VK; email — только подтверждённые адреса. Тексты
+содержат контакты, но не внутренние UUID. После принятия хотя бы одной команды
+email/VK (также duplicate) вызывается прежний backend service PATCH
+`/api/service/callback_requests/{id}/notifications-delivered` с
+`{"notifications_delivered":true}` и существующим `X-Service-Key`.
+Backend relay передаёт обновление callback-service и сохраняет **полный** response
+DTO заявки; клиент уведомлений не читает/не логирует тело ответа. Это не SMTP/VK
+receipt. Без получателей или при сбое всех публикаций флаг не подтверждается;
+частичный сбой сохраняет подтверждение успешного канала и существующий NAK/retry.
+
+`tests/fixtures/callback_notify.json` — synthetic contract fixture, экспортированный
+production HTTP notify router и NATS serializer backend (контролируемый PubAck,
+без lifespan/БД/брокера). Обновление из корня монорепозитория:
+
+```bash
+(cd services/backend && PYTHONPATH=src uv run python \
+  ../notification-service/tests/support/export_callback_notify.py \
+  ../notification-service/tests/fixtures/callback_notify.json)
+```
+
+`tests/unit/test_callback_privacy.py` и
+`tests/unit/messaging/test_callback_notify_compatibility.py` проверяют diagnostics,
+сохранение wire/metadata, тексты, routing, PubAck/partial failure и delivery client.
+Ошибки callback validation/consumer/publisher и main-backend HTTP не должны
+печатать input, response body, service keys или transport exception chains.
+
+Существующий `python -m smoke_harness` — только bounded synthetic failure test
+со scripted publishers, disabled by default; guards `local`, точные UUID/fixture
+и `example.test` сохраняются. Harness не проверяет новый intake/outbox/HTTP notify
+или реальный NATS и не заменяет live acceptance. Не использовать его для обхода
+локальных guards, внешних email/VK отправок, очистки или replay очередей.
+
+Paired real HTTP/NATS проверка остаётся INF/QG prerequisite: отдельные notify
+credentials и CIDR, backend с `--no-proxy-headers`, корректный ingress/privacy,
+существующие SITE_EVENTS/durable без изменений. Обычный notification→backend
+service key не заменяется notify/peer ключами. Unit PASS не включает intake и не
+доказывает production размещение/защиту ingress или отправку внешним провайдерам.
+
+### Startup: callback durable без silent repair
+
+Перед pull subscription startup читает существующий
+`SITE_EVENTS/notification-service-callback-requested` через `consumer_info`.
+Совместимый durable переиспользуется без `add_consumer`/update/delete. Проверяются
+имя, единственный callback subject, `deliver_policy=all`, explicit ACK, configured
+ACK wait/max deliver (канонически 30s/5), pull delivery, отсутствие backoff,
+headers-only и иных replay semantics. Server-default limits/description сохраняются.
+Несовместимость немедленно завершает setup с `NatsConsumerConfigurationError`;
+в diagnostics только имена несовместимых полей, не значения config или сообщения.
+Никакого автоматического исправления, purge или принудительного replay нет.
+
+Только `NotFoundError` разрешает штатное создание отсутствующего durable с прежним
+контрактом. Отсутствующий чужой stream не создаётся: применяется прежний bounded
+startup retry; прочие lookup/config ошибки не ретраятся и не разрешают provisioning.
+Оператор должен явно согласовать исправление несовместимой topology перед новым
+запуском; startup не является migration tool. Regression:
+`tests/unit/messaging/test_callback_durable_topology.py`; real mismatch/restore gate
+проводится на существующем NATS отдельно от автономных unit tests.

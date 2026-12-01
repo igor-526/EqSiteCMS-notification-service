@@ -137,19 +137,21 @@ class MainBackendClient:
             async with aiohttp.ClientSession(timeout=self._timeout) as session:
                 async with session.get(url, params=params, headers=headers) as response:
                     if response.status != 200:
-                        text = await response.text()
                         raise MainBackendResponseError(
                             status=response.status,
-                            detail=f"Ошибка получения пользователей: {text}",
+                            detail="Ошибка получения пользователей",
                         )
 
                     data = await response.json()
                     return PaginatedUsers.model_validate(data)
 
-        except aiohttp.ClientError as e:
-            raise MainBackendConnectionError(detail=f"Ошибка соединения с main backend: {e!s}") from e
-        except TimeoutError as e:
-            raise MainBackendTimeoutError(detail="Превышено время ожидания ответа от main backend") from e
+        except ValueError:
+            raise MainBackendResponseError(status=200, detail="Некорректный ответ main backend") from None
+
+        except aiohttp.ClientError:
+            raise MainBackendConnectionError() from None
+        except TimeoutError:
+            raise MainBackendTimeoutError() from None
 
     async def confirm_callback_delivery(self, *, callback_request_id: UUID) -> None:
         """Idempotently confirm that a callback email command was published."""
@@ -167,12 +169,11 @@ class MainBackendClient:
                     headers=headers,
                 ) as response:
                     if response.status != 200:
-                        text = await response.text()
                         raise MainBackendResponseError(
                             status=response.status,
-                            detail=f"Ошибка подтверждения публикации callback-уведомления: {text}",
+                            detail="Ошибка подтверждения публикации callback-уведомления",
                         )
-        except aiohttp.ClientError as e:
-            raise MainBackendConnectionError(detail=f"Ошибка соединения с main backend: {e!s}") from e
-        except TimeoutError as e:
-            raise MainBackendTimeoutError(detail="Превышено время ожидания ответа от main backend") from e
+        except aiohttp.ClientError:
+            raise MainBackendConnectionError() from None
+        except TimeoutError:
+            raise MainBackendTimeoutError() from None

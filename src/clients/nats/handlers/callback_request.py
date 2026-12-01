@@ -1,5 +1,7 @@
 import logging
 
+from pydantic import ValidationError
+
 from core.schemas.messaging import CallbackRequestedData
 from core.services import NotificationOrchestratorService
 
@@ -20,9 +22,11 @@ class CallbackRequestHandler:
         payload: bytes,
         headers: dict[str, str],
     ) -> None:
-        event_data = CallbackRequestedData.model_validate_json(
-            payload,
-        )
+        try:
+            event_data = CallbackRequestedData.model_validate_json(payload)
+        except ValidationError:
+            # Preserve validation rejection/retry without exposing input in diagnostics.
+            raise ValueError("Invalid callback event") from None
         # Используем orchestrator для обработки через БД
         await self._orchestrator.process_event(
             event_code="callback",

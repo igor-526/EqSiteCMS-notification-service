@@ -79,7 +79,7 @@ class CallbackRequestConsumer:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("Failed to fetch NATS messages")
+                logger.error("Failed to fetch NATS messages")
                 await asyncio.sleep(1)
                 continue
 
@@ -95,9 +95,7 @@ class CallbackRequestConsumer:
                 headers=headers,
             )
         except Exception:
-            logger.exception(
-                "Failed to process NATS message",
-            )
+            logger.error("Failed to process NATS message")
             await message.nak()
             return
 

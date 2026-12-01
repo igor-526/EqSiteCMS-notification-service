@@ -1,0 +1,38 @@
+{
+  "http_request": {
+    "event_id": "10000000-0000-4000-8000-000000000001",
+    "occurred_at": "2026-08-27T12:00:00Z",
+    "equestrian_id": "20000000-0000-4000-8000-000000000002",
+    "callback_request_id": "30000000-0000-4000-8000-000000000003",
+    "phone": "+70000000000",
+    "name": "Synthetic Name",
+    "comment": "Synthetic Comment"
+  },
+  "http_response": {
+    "event_id": "10000000-0000-4000-8000-000000000001",
+    "status": "accepted"
+  },
+  "subject": "events.site.callback.requested",
+  "headers": {
+    "Nats-Msg-Id": "10000000-0000-4000-8000-000000000001"
+  },
+  "payload": {
+    "occurred_at": "2026-08-27T12:00:00Z",
+    "equestrian_id": "20000000-0000-4000-8000-000000000002",
+    "callback_request_id": "30000000-0000-4000-8000-000000000003",
+    "name": "Synthetic Name",
+    "comment": "Synthetic Comment",
+    "phone": "+70000000000"
+  },
+  "delivery_response": {
+    "id": "30000000-0000-4000-8000-000000000003",
+    "name": "Synthetic Name",
+    "comment": "Synthetic Comment",
+    "phone": "+70000000000",
+    "status": 1,
+    "is_spam": false,
+    "notifications_delivered": true,
+    "created_at": "2026-08-27T12:00:00Z",
+    "updated_at": null
+  }
+}

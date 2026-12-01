@@ -4,13 +4,26 @@ import logging
 import nats.errors
 from nats.aio.client import Client as NATS
 from nats.js import JetStreamContext
-from nats.js.api import AckPolicy, ConsumerConfig, DeliverPolicy, PubAck, RetentionPolicy, StorageType, StreamConfig
+from nats.js.api import (
+    AckPolicy,
+    ConsumerConfig,
+    DeliverPolicy,
+    PubAck,
+    ReplayPolicy,
+    RetentionPolicy,
+    StorageType,
+    StreamConfig,
+)
 from nats.js.errors import NotFoundError
 
 from clients.nats.lifecycle import NatsConnectionErrorPolicy
 from settings import NatsSettings
 
 logger = logging.getLogger(__name__)
+
+
+class NatsConsumerConfigurationError(RuntimeError):
+    """Existing durable does not match the callback consumer contract."""
 
 
 class NatsJetstreamClient:
@@ -75,10 +88,7 @@ class NatsJetstreamClient:
             self._jetstream = None
 
     async def setup(self) -> None:
-        """
-        Создаёт и актуализирует инфраструктуру JetStream,
-        которой владеет основной backend.
-        """
+        """Set up owned commands stream and validate/reuse the callback durable."""
         if not self.is_connected:
             raise RuntimeError("NATS client must be connected before setup")
 
@@ -141,17 +151,44 @@ class NatsJetstreamClient:
     async def _add_callback_requested_consumer(self) -> None:
         jetstream = self._get_jetstream()
 
-        await jetstream.add_consumer(
-            stream=self._settings.nats_stream_site_events,
-            config=ConsumerConfig(
-                durable_name=(self._settings.nats_consumer_callback_requested),
-                filter_subject=(self._settings.nats_subject_callback_requested),
-                deliver_policy=DeliverPolicy.ALL,
-                ack_policy=AckPolicy.EXPLICIT,
-                ack_wait=(self._settings.nats_consumer_ack_wait_seconds),
-                max_deliver=(self._settings.nats_consumer_max_deliver),
-            ),
+        stream = self._settings.nats_stream_site_events
+        expected = ConsumerConfig(
+            durable_name=self._settings.nats_consumer_callback_requested,
+            filter_subject=self._settings.nats_subject_callback_requested,
+            deliver_policy=DeliverPolicy.ALL,
+            ack_policy=AckPolicy.EXPLICIT,
+            ack_wait=self._settings.nats_consumer_ack_wait_seconds,
+            max_deliver=self._settings.nats_consumer_max_deliver,
         )
+        try:
+            existing = await jetstream.consumer_info(stream, self._settings.nats_consumer_callback_requested)
+        except NotFoundError:
+            # Only absence authorizes provisioning. Missing owner stream still
+            # propagates NotFoundError into the bounded startup retry above.
+            created = await jetstream.add_consumer(stream=stream, config=expected)
+            self._validate_callback_consumer(created.config, expected)
+        else:
+            # add_consumer is an upsert in JetStream, NOT a read-only assertion.
+            # Never send it for an existing durable: even a mutable mismatch
+            # (e.g. max_deliver) must stop startup without repairing topology.
+            self._validate_callback_consumer(existing.config, expected)
+
+    @staticmethod
+    def _validate_callback_consumer(actual: ConsumerConfig, expected: ConsumerConfig) -> None:
+        fields = ("durable_name", "filter_subject", "deliver_policy", "ack_policy", "ack_wait", "max_deliver")
+        mismatched = [field for field in fields if getattr(actual, field) != getattr(expected, field)]
+        # Server-owned/default limits and descriptive metadata are not compared.
+        # These optional overrides, however, change delivery/ACK/payload semantics.
+        if actual.name not in (None, expected.durable_name):
+            mismatched.append("name")
+        for field in ("deliver_subject", "deliver_group", "filter_subjects", "backoff", "headers_only"):
+            if getattr(actual, field):
+                mismatched.append(field)
+        if actual.replay_policy != ReplayPolicy.INSTANT:
+            mismatched.append("replay_policy")
+        if mismatched:
+            # Do not include config values, message data, URLs or credentials.
+            raise NatsConsumerConfigurationError("Callback durable configuration mismatch: " + ", ".join(mismatched))
 
     async def publish(
         self,

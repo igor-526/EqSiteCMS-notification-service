@@ -113,7 +113,10 @@ class NotificationOrchestratorService:
                 )
                 published = channel_published or published
             except Exception as exc:
-                logger.exception("Channel processing failed: channel_code=%s", channel.code)
+                if event_code == "callback":
+                    logger.error("Channel processing failed: channel_code=%s", channel.code)
+                else:
+                    logger.exception("Channel processing failed: channel_code=%s", channel.code)
                 first_error = first_error or exc
 
         if published and event_code == "callback":
